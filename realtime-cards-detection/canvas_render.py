@@ -34,23 +34,26 @@ class CanvasRenderer:
         
         # 当前动画状态
         self.current_pattern = None
+        self.current_positions = []     # 初始化牌位置列表
         self.animation_start_time = 0
         self.is_animating = False
         self.last_pattern_time = 0
         self.pattern_interval = 2.0     # 每2秒显示一次
         
-    def start_pattern_animation(self, pattern_text):
+    def start_pattern_animation(self, pattern_text, card_positions=None):
         """
         开始牌型动画
         
         Args:
             pattern_text (str): 要显示的牌型文本
+            card_positions (list): 牌的位置列表
         """
         current_time = time.time()
         
         # 检查是否满足2秒间隔
         if current_time - self.last_pattern_time >= self.pattern_interval:
             self.current_pattern = pattern_text
+            self.current_positions = card_positions or []
             self.animation_start_time = current_time
             self.is_animating = True
             self.last_pattern_time = current_time
@@ -105,22 +108,33 @@ class CanvasRenderer:
         # 清空画布
         self.canvas.fill(0)
         
+        # 计算牌的中心位置用于文字显示
+        card_positions = []
+        if detected_cards:
+            for card in detected_cards:
+                if 'bbox' in card:
+                    x1, y1, x2, y2 = card['bbox']
+                    # 将检测窗口坐标映射到画布坐标
+                    center_x = int((x1 + x2) / 2 * self.width / 1920)  # 假设检测窗口是1920宽
+                    center_y = int((y1 + y2) / 2 * self.height / 1080)  # 假设检测窗口是1080高
+                    card_positions.append((center_x, center_y))
+        
         # 如果有新的牌型结果，开始动画
         if pattern_result and pattern_result.get('best_pattern'):
             best_pattern = pattern_result['best_pattern']
             pattern_text = best_pattern['description']
             
             if not self.is_animating:
-                self.start_pattern_animation(pattern_text)
+                self.start_pattern_animation(pattern_text, card_positions)
         # 如果没有牌型但有单张牌，显示单张牌信息
         elif detected_cards and len(detected_cards) == 1 and not self.is_animating:
             card = detected_cards[0]
             card_text = f"{card['name']}"
-            self.start_pattern_animation(card_text)
+            self.start_pattern_animation(card_text, card_positions)
         # 如果有多张牌但没有识别出牌型，显示牌数
         elif detected_cards and len(detected_cards) > 1 and not pattern_result and not self.is_animating:
-            card_text = f"{len(detected_cards)} "
-            self.start_pattern_animation(card_text)
+            card_text = f"{len(detected_cards)}张牌"
+            self.start_pattern_animation(card_text, card_positions)
         
         # 更新动画
         if self.is_animating and self.current_pattern:
@@ -131,14 +145,15 @@ class CanvasRenderer:
                 scale = self.get_animation_scale(elapsed_time)
                 
                 if scale > 0:
-                    self.draw_pattern_text(self.current_pattern, scale)
+                    self.draw_pattern_text(self.current_pattern, scale, self.current_positions)
             else:
                 # 动画结束
                 self.is_animating = False
                 self.current_pattern = None
+                self.current_positions = []
         
         # 绘制背景网格（可选）
-        self.draw_background_grid()
+        # self.draw_background_grid()  # 已禁用格线显示
         
         return self.canvas
     
@@ -157,48 +172,67 @@ class CanvasRenderer:
         for y in range(0, self.height, grid_size):
             cv2.line(self.canvas, (0, y), (self.width, y), color, 1)
     
-    def draw_pattern_text(self, text, scale):
+    def draw_pattern_text(self, text, scale, card_positions=None):
         """
         绘制牌型文本
         
         Args:
             text (str): 要绘制的文本
             scale (float): 缩放比例
+            card_positions (list): 牌的位置列表
         """
         # 计算文本大小和位置
-        base_font_scale = 2.0
+        base_font_scale = 1.5
         font_scale = base_font_scale * scale
-        thickness = max(1, int(3 * scale))
+        thickness = max(1, int(2 * scale))
         
         # 获取文本尺寸
         (text_width, text_height), baseline = cv2.getTextSize(
             text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness
         )
         
-        # 计算居中位置
-        center_x = self.width // 2
-        center_y = self.height // 2
+        # 确定文字显示位置
+        if card_positions and len(card_positions) > 0:
+            # 计算所有牌的中心位置
+            avg_x = sum(pos[0] for pos in card_positions) // len(card_positions)
+            avg_y = sum(pos[1] for pos in card_positions) // len(card_positions)
+            
+            # 在牌的上方显示文字
+            text_x = avg_x - text_width // 2
+            text_y = max(text_height + 20, avg_y - 50)  # 在牌上方50像素处显示
+            
+            # 确保文字不超出画布边界
+            text_x = max(10, min(text_x, self.width - text_width - 10))
+            text_y = max(text_height + 10, min(text_y, self.height - 10))
+        else:
+            # 如果没有牌位置信息，使用画布中心
+            center_x = self.width // 2
+            center_y = self.height // 2
+            text_x = center_x - text_width // 2
+            text_y = center_y + text_height // 2
         
-        text_x = center_x - text_width // 2
-        text_y = center_y + text_height // 2
+        # 绘制半透明背景
+        if scale > 0.5:
+            padding = int(10 * scale)
+            bg_x1 = text_x - padding
+            bg_y1 = text_y - text_height - padding
+            bg_x2 = text_x + text_width + padding
+            bg_y2 = text_y + baseline + padding
+            
+            # 创建半透明背景
+            overlay = self.canvas.copy()
+            cv2.rectangle(overlay, (bg_x1, bg_y1), (bg_x2, bg_y2), (0, 0, 0), -1)
+            cv2.addWeighted(overlay, 0.7, self.canvas, 0.3, 0, self.canvas)
         
         # 绘制文本阴影
-        shadow_offset = max(1, int(3 * scale))
+        shadow_offset = max(1, int(2 * scale))
         cv2.putText(self.canvas, text, 
                    (text_x + shadow_offset, text_y + shadow_offset),
-                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, (50, 50, 50), thickness)
+                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 0, 0), thickness)
         
         # 绘制主文本
         cv2.putText(self.canvas, text, (text_x, text_y),
                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 255), thickness)
-        
-        # 绘制装饰边框
-        if scale > 0.8:
-            border_size = int(50 * scale)
-            cv2.rectangle(self.canvas, 
-                         (text_x - border_size, text_y - text_height - border_size),
-                         (text_x + text_width + border_size, text_y + baseline + border_size),
-                         (100, 100, 100), 2)
 
 class CanvasPlayCardsDetector(PlayCardsDetector):
     """
