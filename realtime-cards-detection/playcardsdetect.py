@@ -154,27 +154,33 @@ class CardPatternRecognizer:
         pairs = []
         number_groups = defaultdict(list)
         
-        # Group by number
+        # Group by number, but keep only one card per suit to avoid duplicates
         for card in cards_info:
             number_groups[card['number']].append(card)
         
         # Find pairs
         for number, cards in number_groups.items():
-            if len(cards) >= 2:
-                # Check if suits are different
-                suits = [card['suit'] for card in cards]
-                if len(set(suits)) >= 2:  # At least two different suits
-                    # Select cards with highest confidence
-                    sorted_cards = sorted(cards, key=lambda x: x['confidence'], reverse=True)
-                    pair_cards = sorted_cards[:2]
-                    
-                    pairs.append({
-                        'type': 'pair',
-                        'number': number,
-                        'cards': pair_cards,
-                        'description': f'Pair of {number}',
-                        'priority': self.pattern_priority['pair']
-                    })
+            # Remove duplicate suits (keep highest confidence card for each suit)
+            unique_suits = {}
+            for card in cards:
+                suit = card['suit']
+                if suit not in unique_suits or card['confidence'] > unique_suits[suit]['confidence']:
+                    unique_suits[suit] = card
+            
+            unique_cards = list(unique_suits.values())
+            
+            if len(unique_cards) >= 2:
+                # Select 2 cards with highest confidence
+                sorted_cards = sorted(unique_cards, key=lambda x: x['confidence'], reverse=True)
+                pair_cards = sorted_cards[:2]
+                
+                pairs.append({
+                    'type': 'pair',
+                    'number': number,
+                    'cards': pair_cards,
+                    'description': f'Pair of {number}',
+                    'priority': self.pattern_priority['pair']
+                })
         
         return pairs
     
@@ -191,8 +197,17 @@ class CardPatternRecognizer:
         
         # Find three of a kind
         for number, cards in number_groups.items():
-            if len(cards) >= 3:
-                sorted_cards = sorted(cards, key=lambda x: x['confidence'], reverse=True)
+            # Remove duplicate suits (keep highest confidence card for each suit)
+            unique_suits = {}
+            for card in cards:
+                suit = card['suit']
+                if suit not in unique_suits or card['confidence'] > unique_suits[suit]['confidence']:
+                    unique_suits[suit] = card
+            
+            unique_cards = list(unique_suits.values())
+            
+            if len(unique_cards) >= 3:
+                sorted_cards = sorted(unique_cards, key=lambda x: x['confidence'], reverse=True)
                 three_cards = sorted_cards[:3]
                 
                 three_kinds.append({
@@ -218,8 +233,17 @@ class CardPatternRecognizer:
         
         # Find four of a kind
         for number, cards in number_groups.items():
-            if len(cards) >= 4:
-                sorted_cards = sorted(cards, key=lambda x: x['confidence'], reverse=True)
+            # Remove duplicate suits (keep highest confidence card for each suit)
+            unique_suits = {}
+            for card in cards:
+                suit = card['suit']
+                if suit not in unique_suits or card['confidence'] > unique_suits[suit]['confidence']:
+                    unique_suits[suit] = card
+            
+            unique_cards = list(unique_suits.values())
+            
+            if len(unique_cards) >= 4:
+                sorted_cards = sorted(unique_cards, key=lambda x: x['confidence'], reverse=True)
                 four_cards = sorted_cards[:4]
                 
                 four_kinds.append({
@@ -241,8 +265,17 @@ class CardPatternRecognizer:
         if len(cards_info) < 5:
             return straights
         
-        # Get all different values
-        values = list(set(card['value'] for card in cards_info))
+        # Remove duplicate suits for each number first
+        unique_cards = []
+        number_suits = {}
+        for card in cards_info:
+            key = (card['number'], card['suit'])
+            if key not in number_suits or card['confidence'] > number_suits[key]['confidence']:
+                number_suits[key] = card
+        unique_cards = list(number_suits.values())
+        
+        # Get all different values from unique cards
+        values = list(set(card['value'] for card in unique_cards))
         values.sort()
         
         # Find consecutive 5 cards
@@ -252,8 +285,8 @@ class CardPatternRecognizer:
                 # Found straight, select corresponding cards
                 straight_cards = []
                 for value in sequence:
-                    # Find cards with corresponding value
-                    matching_cards = [card for card in cards_info if card['value'] == value]
+                    # Find cards with corresponding value from unique cards
+                    matching_cards = [card for card in unique_cards if card['value'] == value]
                     if matching_cards:
                         # Select card with highest confidence
                         best_card = max(matching_cards, key=lambda x: x['confidence'])
