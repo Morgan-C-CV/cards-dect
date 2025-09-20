@@ -196,7 +196,7 @@ def run_quick_demo():
             print("! 摄像头不可用，跳过演示")
             return True
         
-        print("启动5秒快速演示...")
+        print("启动15秒快速演示...")
         print("按 'q' 提前退出")
         
         detector = EfficientCardsDetector(
@@ -207,7 +207,7 @@ def run_quick_demo():
         start_time = time.time()
         frame_count = 0
         
-        while time.time() - start_time < 5.0:  # 运行5秒
+        while time.time() - start_time < 15.0:  # 运行15秒
             ret, frame = cap.read()
             if not ret:
                 break

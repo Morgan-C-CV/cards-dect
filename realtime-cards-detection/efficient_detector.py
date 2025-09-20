@@ -11,18 +11,33 @@ from ultralytics import YOLO
 import time
 import argparse
 import os
+import sys
 from collections import defaultdict, deque
 import threading
 import queue
 
 from keyframe_extractor import AdaptiveKeyFrameExtractor
 
+# 添加预处理模块路径
+sys.path.append(os.path.join(os.path.dirname(__file__), 'preprocessing'))
+
+try:
+    from preprocessing.frame_difference_detector import FrameDifferenceDetector
+    from preprocessing.image_preprocessor import ImagePreprocessor, FilterType, EnhancementType
+    PREPROCESSING_AVAILABLE = True
+except ImportError:
+    print("警告: 预处理模块不可用，将禁用预处理功能")
+    PREPROCESSING_AVAILABLE = False
+
 class EfficientCardsDetector:
     def __init__(self, 
                  model_path="yolov8s_playing_cards.pt", 
                  confidence_threshold=0.5,
                  use_keyframe_extraction=True,
-                 enable_threading=True):
+                 enable_threading=True,
+                 enable_preprocessing=False,
+                 enable_frame_difference=False,
+                 show_preprocessing_preview=False):
         """
         初始化高效扑克牌检测器
         
@@ -36,6 +51,9 @@ class EfficientCardsDetector:
         self.confidence_threshold = confidence_threshold
         self.use_keyframe_extraction = use_keyframe_extraction
         self.enable_threading = enable_threading
+        self.enable_preprocessing = enable_preprocessing and PREPROCESSING_AVAILABLE
+        self.enable_frame_difference = enable_frame_difference and PREPROCESSING_AVAILABLE
+        self.show_preprocessing_preview = show_preprocessing_preview
         
         # 关键帧提取器
         if self.use_keyframe_extraction:
@@ -45,6 +63,237 @@ class EfficientCardsDetector:
                 max_interval=1.5,
                 motion_threshold=800
             )
+        
+        # 预处理组件
+        if PREPROCESSING_AVAILABLE:
+            if self.enable_preprocessing:
+                self.preprocessor = ImagePreprocessor()
+                self.preprocessing_pipeline = self._create_preprocessing_pipeline()
+            
+            if self.enable_frame_difference:
+                self.frame_detector = FrameDifferenceDetector(
+                    frame_buffer_size=5
+                )
+        
+        # 预处理窗口名称
+        self.preprocessing_windows = {
+            'preprocessed': 'Preprocessed Frame',
+            'difference': 'Frame Difference',
+            'combined': 'Combined Result'
+        }
+        
+        # 线程相关属性
+        self.detection_queue = queue.Queue(maxsize=10)
+        self.result_queue = queue.Queue(maxsize=10)
+        self.detection_thread = None
+        self.thread_running = False
+        
+        # 统计信息
+        self.frame_count = 0
+        self.fps_counter = deque(maxlen=30)
+        self.last_fps_time = time.time()
+        self.detection_times = deque(maxlen=100)
+        self.card_statistics = defaultdict(int)
+        self.total_detections = 0
+        
+        # 性能统计
+        self.stats = {
+            'total_frames': 0,
+            'detection_frames': 0,
+            'processed_frames': 0,
+            'keyframes_extracted': 0,
+            'start_time': time.time(),
+            'total_detection_time': 0,
+            'frames_saved': 0
+        }
+        
+        # 检测缓存相关
+        self.last_detection_time = 0
+        self.detection_cache_duration = 0.1  # 100ms缓存
+        self.cached_detection_results = []
+        self.last_detection_results = []
+        
+        # 添加缺失的统计项
+        self.stats['cache_hits'] = 0
+        self.stats['cache_misses'] = 0
+        self.stats['fps_history'] = deque(maxlen=30)
+        self.stats['detections_made'] = 0
+        
+        # 卡牌类别
+        self.card_classes = self.model.names if hasattr(self.model, 'names') else {}
+        
+        # 花色颜色映射
+        self.suit_colors = {
+            'hearts': (0, 0, 255),    # 红心 - 红色
+            'diamonds': (0, 0, 255),  # 方块 - 红色
+            'clubs': (0, 0, 0),       # 梅花 - 黑色
+            'spades': (0, 0, 0)       # 黑桃 - 黑色
+        }
+    
+    def _create_preprocessing_pipeline(self):
+        """
+        创建预处理管道
+        """
+        operations = [
+            # 降噪
+            {'type': 'filter', 'filter_type': 'gaussian', 'kernel_size': (3, 3)},
+            # 对比度增强
+            {'type': 'enhancement', 'enhancement_type': 'clahe'},
+            # 轻微锐化
+            {'type': 'enhancement', 'enhancement_type': 'sharpening'}
+        ]
+        
+        return self.preprocessor.create_preprocessing_pipeline(operations)
+    
+    def preprocess_frame(self, frame):
+        """
+        预处理帧
+        
+        Args:
+            frame: 输入帧
+            
+        Returns:
+            预处理后的帧和相关信息
+        """
+        result_info = {
+            'preprocessed_frame': frame,
+            'difference_mask': None,
+            'combined_result': frame
+        }
+        
+        # 应用图像预处理
+        if self.enable_preprocessing:
+            result_info['preprocessed_frame'] = self.preprocessing_pipeline(frame)
+        
+        # 应用帧差检测
+        if self.enable_frame_difference:
+            # 添加帧到缓冲区
+            self.frame_detector.add_frame(result_info['preprocessed_frame'])
+            
+            # 获取帧差
+            if self.frame_detector.is_ready():
+                diff_result = self.frame_detector.get_frame_difference(
+                    frame_offset=3, method='absolute'
+                )
+                if diff_result:
+                    difference_mask, _, _ = diff_result
+                else:
+                    difference_mask = np.zeros(result_info['preprocessed_frame'].shape[:2], dtype=np.uint8)
+            else:
+                difference_mask = np.zeros(result_info['preprocessed_frame'].shape[:2], dtype=np.uint8)
+            
+            result_info['difference_mask'] = difference_mask
+            
+            # 创建组合结果
+            result_info['combined_result'] = self._create_combined_result(
+                result_info['preprocessed_frame'], difference_mask
+            )
+        
+        return result_info
+    
+    def _create_combined_result(self, frame, difference_mask):
+        """
+        创建组合结果图像
+        
+        Args:
+            frame: 预处理后的帧
+            difference_mask: 差异掩码
+            
+        Returns:
+            组合结果图像
+        """
+        if difference_mask is None:
+            return frame
+        
+        # 将掩码转换为3通道
+        if len(difference_mask.shape) == 2:
+            mask_3ch = cv2.cvtColor(difference_mask, cv2.COLOR_GRAY2BGR)
+        else:
+            mask_3ch = difference_mask
+        
+        # 创建彩色差异显示
+        colored_diff = np.zeros_like(frame)
+        colored_diff[:, :, 2] = difference_mask  # 红色通道显示差异
+        
+        # 混合原始图像和差异
+        alpha = 0.7
+        result = cv2.addWeighted(frame, alpha, colored_diff, 1-alpha, 0)
+        
+        # 添加差异轮廓
+        contours, _ = cv2.findContours(difference_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(result, contours, -1, (0, 255, 0), 2)
+        
+        return result
+    
+    def _setup_preprocessing_windows(self):
+        """
+        设置预处理预览窗口
+        """
+        for window_name in self.preprocessing_windows.values():
+            cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+            cv2.resizeWindow(window_name, 400, 300)
+    
+    def _show_preprocessing_preview(self, original_frame, preprocessing_info):
+        """
+        显示预处理预览
+        
+        Args:
+            original_frame: 原始帧
+            preprocessing_info: 预处理信息字典
+        """
+        if self.enable_preprocessing:
+            cv2.imshow(self.preprocessing_windows['preprocessed'], 
+                      preprocessing_info['preprocessed_frame'])
+        
+        if self.enable_frame_difference and preprocessing_info['difference_mask'] is not None:
+            cv2.imshow(self.preprocessing_windows['difference'], 
+                      preprocessing_info['difference_mask'])
+            cv2.imshow(self.preprocessing_windows['combined'], 
+                      preprocessing_info['combined_result'])
+    
+    def toggle_preprocessing(self):
+        """
+        切换图像预处理模式
+        """
+        self.enable_preprocessing = not self.enable_preprocessing
+        if self.enable_preprocessing:
+            if not hasattr(self, 'preprocessor'):
+                self.preprocessor = ImagePreprocessor()
+                self.preprocessing_pipeline = self._create_preprocessing_pipeline()
+            print("图像预处理已启用")
+        else:
+            print("图像预处理已禁用")
+    
+    def toggle_frame_difference(self):
+        """
+        切换帧差检测模式
+        """
+        self.enable_frame_difference = not self.enable_frame_difference
+        if self.enable_frame_difference:
+            if not hasattr(self, 'frame_detector'):
+                self.frame_detector = FrameDifferenceDetector(
+                     frame_buffer_size=5
+                 )
+            print("帧差检测已启用")
+        else:
+            print("帧差检测已禁用")
+    
+    def toggle_preprocessing_preview(self):
+        """
+        切换预处理预览模式
+        """
+        self.show_preprocessing_preview = not self.show_preprocessing_preview
+        if self.show_preprocessing_preview:
+            self._setup_preprocessing_windows()
+            print("预处理预览已启用")
+        else:
+            # 关闭预处理预览窗口
+            for window_name in self.preprocessing_windows.values():
+                try:
+                    cv2.destroyWindow(window_name)
+                except:
+                    pass
+            print("预处理预览已禁用")
         
         # 扑克牌类别映射
         self.card_classes = {
@@ -333,12 +582,19 @@ class EfficientCardsDetector:
             print(f"视频流信息: {width}x{height} @ {fps}fps")
             print(f"关键帧提取: {'启用' if self.use_keyframe_extraction else '禁用'}")
             print(f"多线程处理: {'启用' if self.enable_threading else '禁用'}")
+            print(f"图像预处理: {'启用' if self.enable_preprocessing else '禁用'}")
+            print(f"帧差检测: {'启用' if self.enable_frame_difference else '禁用'}")
+            print(f"预处理预览: {'启用' if self.show_preprocessing_preview else '禁用'}")
             
             # 设置输出视频编写器
             out = None
             if save_output:
                 fourcc = cv2.VideoWriter_fourcc(*'mp4v')
                 out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+            
+            # 设置预处理预览窗口
+            if self.show_preprocessing_preview:
+                self._setup_preprocessing_windows()
             
             print("\n开始高效实时扑克牌检测...")
             print("按键说明:")
@@ -347,6 +603,10 @@ class EfficientCardsDetector:
             print("  'r' - 重置统计")
             print("  't' - 切换多线程模式")
             print("  'k' - 切换关键帧提取")
+            if PREPROCESSING_AVAILABLE:
+                print("  'p' - 切换图像预处理")
+                print("  'd' - 切换帧差检测")
+                print("  'v' - 切换预处理预览")
             
             while True:
                 ret, frame = cap.read()
@@ -357,11 +617,19 @@ class EfficientCardsDetector:
                 current_time = time.time()
                 self.stats['total_frames'] += 1
                 
-                # 获取检测结果
-                detected_cards = self.get_detection_results(frame, current_time)
+                # 预处理帧
+                preprocessing_info = self.preprocess_frame(frame)
+                processed_frame = preprocessing_info['preprocessed_frame']
                 
-                # 绘制检测结果
-                frame = self.draw_detection_results(frame, detected_cards)
+                # 显示预处理预览
+                if self.show_preprocessing_preview:
+                    self._show_preprocessing_preview(frame, preprocessing_info)
+                
+                # 获取检测结果（使用预处理后的帧）
+                detected_cards = self.get_detection_results(processed_frame, current_time)
+                
+                # 绘制检测结果（在原始帧上绘制，但使用预处理后的检测结果）
+                display_frame = self.draw_detection_results(frame, detected_cards)
                 
                 # 计算并绘制性能信息
                 fps = self.calculate_fps()
@@ -380,10 +648,10 @@ class EfficientCardsDetector:
                 
                 # 保存输出视频
                 if save_output and out is not None:
-                    out.write(frame)
+                    out.write(display_frame)
                 
                 # 显示帧
-                cv2.imshow('高效实时扑克牌检测', frame)
+                cv2.imshow('高效实时扑克牌检测', display_frame)
                 
                 # 处理按键
                 key = cv2.waitKey(1) & 0xFF
@@ -392,7 +660,7 @@ class EfficientCardsDetector:
                 elif key == ord('s'):
                     timestamp = int(time.time())
                     filename = f"frame_{timestamp}.jpg"
-                    cv2.imwrite(filename, frame)
+                    cv2.imwrite(filename, display_frame)
                     print(f"已保存帧: {filename}")
                 elif key == ord('r'):
                     self.reset_statistics()
@@ -401,6 +669,12 @@ class EfficientCardsDetector:
                     self.toggle_threading()
                 elif key == ord('k'):
                     self.toggle_keyframe_extraction()
+                elif key == ord('p') and PREPROCESSING_AVAILABLE:
+                    self.toggle_preprocessing()
+                elif key == ord('d') and PREPROCESSING_AVAILABLE:
+                    self.toggle_frame_difference()
+                elif key == ord('v') and PREPROCESSING_AVAILABLE:
+                    self.toggle_preprocessing_preview()
         
         except KeyboardInterrupt:
             print("\n检测被用户中断")
@@ -482,11 +756,14 @@ class EfficientCardsDetector:
             print(f"处理FPS: {self.stats['processed_frames']/elapsed_time:.1f}")
 
 def main():
-    parser = argparse.ArgumentParser(description='高效实时扑克牌检测系统')
-    parser.add_argument('--source', type=str, default='0', 
-                       help='视频源 (0为摄像头, 或视频文件路径)')
+    """
+    主函数
+    """
+    parser = argparse.ArgumentParser(description='高效实时扑克牌检测器')
     parser.add_argument('--model', type=str, default='yolov8s_playing_cards.pt',
                        help='YOLO模型文件路径')
+    parser.add_argument('--source', type=str, default='0',
+                       help='视频源（摄像头索引或视频文件路径）')
     parser.add_argument('--confidence', type=float, default=0.5,
                        help='置信度阈值')
     parser.add_argument('--save', action='store_true',
@@ -497,6 +774,12 @@ def main():
                        help='禁用关键帧提取')
     parser.add_argument('--no-threading', action='store_true',
                        help='禁用多线程处理')
+    parser.add_argument('--enable-preprocessing', action='store_true',
+                       help='启用图像预处理')
+    parser.add_argument('--enable-frame-difference', action='store_true',
+                       help='启用帧差检测')
+    parser.add_argument('--show-preprocessing-preview', action='store_true',
+                       help='显示预处理预览窗口')
     
     args = parser.parse_args()
     
@@ -518,7 +801,10 @@ def main():
         model_path=args.model,
         confidence_threshold=args.confidence,
         use_keyframe_extraction=not args.no_keyframe,
-        enable_threading=not args.no_threading
+        enable_threading=not args.no_threading,
+        enable_preprocessing=args.enable_preprocessing,
+        enable_frame_difference=args.enable_frame_difference,
+        show_preprocessing_preview=args.show_preprocessing_preview
     )
     
     # 开始检测
