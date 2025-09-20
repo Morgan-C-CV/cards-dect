@@ -15,6 +15,7 @@ from collections import defaultdict, Counter
 from efficient_detector import EfficientCardsDetector
 from playcardsdetect import CardPatternRecognizer, PlayCardsDetector
 import math
+from PIL import Image, ImageDraw, ImageFont
 
 class CanvasRenderer:
     """
@@ -172,24 +173,88 @@ class CanvasRenderer:
         for y in range(0, self.height, grid_size):
             cv2.line(self.canvas, (0, y), (self.width, y), color, 1)
     
+    def draw_chinese_text(self, img, text, position, font_size=32, text_color=(0, 255, 255), shadow_color=(0, 0, 0)):
+        """
+        在OpenCV图像上绘制中文文字
+        Args:
+            img: OpenCV图像
+            text: 要绘制的文字
+            position: 文字位置 (x, y)
+            font_size: 字体大小
+            text_color: 文字颜色 (B, G, R)
+            shadow_color: 阴影颜色 (B, G, R)
+        Returns:
+            绘制后的图像
+        """
+        if not isinstance(img, np.ndarray):
+            return img
+            
+        # 转换为PIL图像格式
+        img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        draw = ImageDraw.Draw(img_pil)
+        
+        # 尝试加载中文字体，如果失败则使用默认字体
+        try:
+            # macOS系统字体路径
+            font_paths = [
+                "/System/Library/Fonts/STHeiti Light.ttc",
+                "/System/Library/Fonts/PingFang.ttc",
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                # Windows系统字体路径
+                "C:/Windows/Fonts/simsun.ttc",
+                "C:/Windows/Fonts/msyh.ttc",
+                # Linux系统字体路径
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+            ]
+            
+            font = None
+            for font_path in font_paths:
+                if os.path.exists(font_path):
+                    try:
+                        font = ImageFont.truetype(font_path, font_size)
+                        break
+                    except:
+                        continue
+            
+            if font is None:
+                font = ImageFont.load_default()
+                
+        except Exception as e:
+            font = ImageFont.load_default()
+        
+        # 转换颜色格式 (BGR -> RGB)
+        text_color_rgb = (text_color[2], text_color[1], text_color[0])
+        shadow_color_rgb = (shadow_color[2], shadow_color[1], shadow_color[0])
+        
+        # 绘制阴影
+        shadow_offset = max(1, font_size // 16)
+        draw.text((position[0] + shadow_offset, position[1] + shadow_offset), 
+                 text, font=font, fill=shadow_color_rgb)
+        
+        # 绘制主文字
+        draw.text(position, text, font=font, fill=text_color_rgb)
+        
+        # 转换回OpenCV格式
+        return cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
+    
     def draw_pattern_text(self, text, scale, card_positions=None):
         """
-        绘制牌型文本
+        绘制牌型文本（支持中文）
         
         Args:
             text (str): 要绘制的文本
             scale (float): 缩放比例
             card_positions (list): 牌的位置列表
         """
-        # 计算文本大小和位置
-        base_font_scale = 1.5
-        font_scale = base_font_scale * scale
-        thickness = max(1, int(2 * scale))
+        # 计算字体大小
+        base_font_size = 48
+        font_size = max(16, int(base_font_size * scale))
         
-        # 获取文本尺寸
-        (text_width, text_height), baseline = cv2.getTextSize(
-            text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness
-        )
+        # 使用PIL获取文本尺寸（近似计算）
+        estimated_char_width = font_size * 0.6  # 中文字符宽度约为字体大小的0.6倍
+        estimated_text_width = int(len(text) * estimated_char_width)
+        estimated_text_height = int(font_size * 1.2)
         
         # 确定文字显示位置
         if card_positions and len(card_positions) > 0:
@@ -198,41 +263,39 @@ class CanvasRenderer:
             avg_y = sum(pos[1] for pos in card_positions) // len(card_positions)
             
             # 在牌的上方显示文字
-            text_x = avg_x - text_width // 2
-            text_y = max(text_height + 20, avg_y - 50)  # 在牌上方50像素处显示
+            text_x = avg_x - estimated_text_width // 2
+            text_y = max(estimated_text_height + 20, avg_y - 50)  # 在牌上方50像素处显示
             
             # 确保文字不超出画布边界
-            text_x = max(10, min(text_x, self.width - text_width - 10))
-            text_y = max(text_height + 10, min(text_y, self.height - 10))
+            text_x = max(10, min(text_x, self.width - estimated_text_width - 10))
+            text_y = max(estimated_text_height + 10, min(text_y, self.height - 10))
         else:
             # 如果没有牌位置信息，使用画布中心
             center_x = self.width // 2
             center_y = self.height // 2
-            text_x = center_x - text_width // 2
-            text_y = center_y + text_height // 2
+            text_x = center_x - estimated_text_width // 2
+            text_y = center_y + estimated_text_height // 2
         
         # 绘制半透明背景
         if scale > 0.5:
             padding = int(10 * scale)
             bg_x1 = text_x - padding
-            bg_y1 = text_y - text_height - padding
-            bg_x2 = text_x + text_width + padding
-            bg_y2 = text_y + baseline + padding
+            bg_y1 = text_y - estimated_text_height - padding
+            bg_x2 = text_x + estimated_text_width + padding
+            bg_y2 = text_y + padding
             
             # 创建半透明背景
             overlay = self.canvas.copy()
             cv2.rectangle(overlay, (bg_x1, bg_y1), (bg_x2, bg_y2), (0, 0, 0), -1)
             cv2.addWeighted(overlay, 0.7, self.canvas, 0.3, 0, self.canvas)
         
-        # 绘制文本阴影
-        shadow_offset = max(1, int(2 * scale))
-        cv2.putText(self.canvas, text, 
-                   (text_x + shadow_offset, text_y + shadow_offset),
-                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 0, 0), thickness)
-        
-        # 绘制主文本
-        cv2.putText(self.canvas, text, (text_x, text_y),
-                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 255), thickness)
+        # 使用中文字体绘制文本
+        self.canvas = self.draw_chinese_text(
+            self.canvas, text, (text_x, text_y), 
+            font_size=font_size, 
+            text_color=(0, 255, 255),  # 青色
+            shadow_color=(0, 0, 0)     # 黑色阴影
+        )
 
 class CanvasPlayCardsDetector(PlayCardsDetector):
     """

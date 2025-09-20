@@ -178,7 +178,7 @@ class CardPatternRecognizer:
                     'type': 'pair',
                     'number': number,
                     'cards': pair_cards,
-                    'description': f'Pair of {number}',
+                    'description': f'对{number}',
                     'priority': self.pattern_priority['pair']
                 })
         
@@ -214,7 +214,7 @@ class CardPatternRecognizer:
                     'type': 'three_of_a_kind',
                     'number': number,
                     'cards': three_cards,
-                    'description': f'Three of a kind {number}',
+                    'description': f'三条{number}',
                     'priority': self.pattern_priority['three_of_a_kind']
                 })
         
@@ -250,7 +250,7 @@ class CardPatternRecognizer:
                     'type': 'four_of_a_kind',
                     'number': number,
                     'cards': four_cards,
-                    'description': f'Four of a kind {number}',
+                    'description': f'{number}炸弹',
                     'priority': self.pattern_priority['four_of_a_kind']
                 })
         
@@ -296,7 +296,7 @@ class CardPatternRecognizer:
                     straights.append({
                         'type': 'straight',
                         'cards': straight_cards,
-                        'description': f'Straight {self.value_to_card[sequence[0]]}-{self.value_to_card[sequence[-1]]}',
+                        'description': f'{self.value_to_card[sequence[0]]}-{self.value_to_card[sequence[-1]]}顺子',
                         'priority': self.pattern_priority['straight']
                     })
         
@@ -327,7 +327,7 @@ class CardPatternRecognizer:
                     'type': 'flush',
                     'suit': suit,
                     'cards': flush_cards,
-                    'description': f'Flush {suit}',
+                    'description': f'{suit}同花',
                     'priority': self.pattern_priority['flush']
                 })
         
@@ -357,7 +357,7 @@ class CardPatternRecognizer:
                         'type': 'straight_flush',
                         'suit': suit,
                         'cards': straight['cards'],
-                        'description': f'Straight flush {suit}',
+                        'description': f'{suit}同花顺',
                         'priority': self.pattern_priority['straight_flush']
                     })
         
@@ -382,7 +382,7 @@ class CardPatternRecognizer:
                         'three_kind': three,
                         'pair': pair,
                         'cards': three['cards'] + pair['cards'],
-                        'description': f'Full house {three["number"]} over {pair["number"]}',
+                        'description': f'{three["number"]}带{pair["number"]}葫芦',
                         'priority': self.pattern_priority['full_house']
                     })
         
@@ -403,7 +403,7 @@ class CardPatternRecognizer:
                         'type': 'two_pair',
                         'pairs': [pairs[i], pairs[j]],
                         'cards': pairs[i]['cards'] + pairs[j]['cards'],
-                        'description': f'Two pair {pairs[i]["number"]} and {pairs[j]["number"]}',
+                        'description': f'{pairs[i]["number"]}和{pairs[j]["number"]}两对',
                         'priority': self.pattern_priority['two_pair']
                     })
         
@@ -495,13 +495,13 @@ class PlayCardsDetector(EfficientCardsDetector):
                      (400, frame.shape[0] - 10), (255, 255, 255), 2)
         
         # Title
-        cv2.putText(frame, "Detected Patterns:", (20, pattern_y + 20), 
+        cv2.putText(frame, "检测到的牌型:", (20, pattern_y + 20), 
                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
         
         # Display best pattern
         if pattern_result['best_pattern']:
             best = pattern_result['best_pattern']
-            cv2.putText(frame, f"Best: {best['description']}", 
+            cv2.putText(frame, f"最佳: {best['description']}", 
                        (20, pattern_y + 50), 
                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
         
