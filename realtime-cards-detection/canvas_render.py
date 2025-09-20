@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Canvas Render Demo - Playing Cards Detection with Pattern Display
+基于playcardsdetect.py，添加独立的画布窗口显示牌型识别结果
+"""
+
+import cv2
+import numpy as np
+import time
+import argparse
+import os
+import sys
+from collections import defaultdict, Counter
+from efficient_detector import EfficientCardsDetector
+from playcardsdetect import CardPatternRecognizer, PlayCardsDetector
+import math
+
+class CanvasRenderer:
+    """
+    画布渲染器 - 负责在独立窗口中显示牌型识别结果
+    """
+    
+    def __init__(self, width, height):
+        self.width = width
+        self.height = height
+        self.canvas = np.zeros((height, width, 3), dtype=np.uint8)
+        
+        # 动画相关参数
+        self.animation_duration = 1.85  # 总动画时长（秒）
+        self.scale_up_duration = 0.3    # 放大阶段时长
+        self.scale_down_duration = 0.05 # 缩小阶段时长
+        self.display_duration = 1.5     # 显示时长
+        
+        # 当前动画状态
+        self.current_pattern = None
+        self.animation_start_time = 0
+        self.is_animating = False
+        self.last_pattern_time = 0
+        self.pattern_interval = 2.0     # 每2秒显示一次
+        
+    def start_pattern_animation(self, pattern_text):
+        """
+        开始牌型动画
+        
+        Args:
+            pattern_text (str): 要显示的牌型文本
+        """
+        current_time = time.time()
+        
+        # 检查是否满足2秒间隔
+        if current_time - self.last_pattern_time >= self.pattern_interval:
+            self.current_pattern = pattern_text
+            self.animation_start_time = current_time
+            self.is_animating = True
+            self.last_pattern_time = current_time
+    
+    def get_animation_scale(self, elapsed_time):
+        """
+        根据动画时间计算缩放比例
+        
+        Args:
+            elapsed_time (float): 动画已进行时间
+            
+        Returns:
+            float: 缩放比例
+        """
+        if elapsed_time <= self.scale_up_duration:
+            # 放大阶段：从0.1到1.0
+            progress = elapsed_time / self.scale_up_duration
+            return 0.1 + 0.9 * self.ease_out_back(progress)
+        elif elapsed_time <= self.scale_up_duration + self.display_duration:
+            # 显示阶段：保持1.0
+            return 1.0
+        elif elapsed_time <= self.scale_up_duration + self.display_duration + self.scale_down_duration:
+            # 缩小阶段：从1.0到0.95
+            progress = (elapsed_time - self.scale_up_duration - self.display_duration) / self.scale_down_duration
+            return 1.0 - 0.05 * progress
+        else:
+            # 动画结束
+            return 0.0
+    
+    def ease_out_back(self, t):
+        """
+        缓动函数 - 回弹效果
+        
+        Args:
+            t (float): 进度 (0-1)
+            
+        Returns:
+            float: 缓动后的值
+        """
+        c1 = 1.70158
+        c3 = c1 + 1
+        return 1 + c3 * pow(t - 1, 3) + c1 * pow(t - 1, 2)
+    
+    def update_canvas(self, pattern_result=None, detected_cards=None):
+        """
+        更新画布内容
+        
+        Args:
+            pattern_result: 牌型识别结果
+            detected_cards: 检测到的单张牌
+        """
+        # 清空画布
+        self.canvas.fill(0)
+        
+        # 如果有新的牌型结果，开始动画
+        if pattern_result and pattern_result.get('best_pattern'):
+            best_pattern = pattern_result['best_pattern']
+            pattern_text = best_pattern['description']
+            
+            if not self.is_animating:
+                self.start_pattern_animation(pattern_text)
+        # 如果没有牌型但有单张牌，显示单张牌信息
+        elif detected_cards and len(detected_cards) == 1 and not self.is_animating:
+            card = detected_cards[0]
+            card_text = f"{card['name']}"
+            self.start_pattern_animation(card_text)
+        # 如果有多张牌但没有识别出牌型，显示牌数
+        elif detected_cards and len(detected_cards) > 1 and not pattern_result and not self.is_animating:
+            card_text = f"{len(detected_cards)} "
+            self.start_pattern_animation(card_text)
+        
+        # 更新动画
+        if self.is_animating and self.current_pattern:
+            current_time = time.time()
+            elapsed_time = current_time - self.animation_start_time
+            
+            if elapsed_time <= self.animation_duration:
+                scale = self.get_animation_scale(elapsed_time)
+                
+                if scale > 0:
+                    self.draw_pattern_text(self.current_pattern, scale)
+            else:
+                # 动画结束
+                self.is_animating = False
+                self.current_pattern = None
+        
+        # 绘制背景网格（可选）
+        self.draw_background_grid()
+        
+        return self.canvas
+    
+    def draw_background_grid(self):
+        """
+        绘制背景网格
+        """
+        grid_size = 50
+        color = (20, 20, 20)
+        
+        # 绘制垂直线
+        for x in range(0, self.width, grid_size):
+            cv2.line(self.canvas, (x, 0), (x, self.height), color, 1)
+        
+        # 绘制水平线
+        for y in range(0, self.height, grid_size):
+            cv2.line(self.canvas, (0, y), (self.width, y), color, 1)
+    
+    def draw_pattern_text(self, text, scale):
+        """
+        绘制牌型文本
+        
+        Args:
+            text (str): 要绘制的文本
+            scale (float): 缩放比例
+        """
+        # 计算文本大小和位置
+        base_font_scale = 2.0
+        font_scale = base_font_scale * scale
+        thickness = max(1, int(3 * scale))
+        
+        # 获取文本尺寸
+        (text_width, text_height), baseline = cv2.getTextSize(
+            text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness
+        )
+        
+        # 计算居中位置
+        center_x = self.width // 2
+        center_y = self.height // 2
+        
+        text_x = center_x - text_width // 2
+        text_y = center_y + text_height // 2
+        
+        # 绘制文本阴影
+        shadow_offset = max(1, int(3 * scale))
+        cv2.putText(self.canvas, text, 
+                   (text_x + shadow_offset, text_y + shadow_offset),
+                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, (50, 50, 50), thickness)
+        
+        # 绘制主文本
+        cv2.putText(self.canvas, text, (text_x, text_y),
+                   cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 255), thickness)
+        
+        # 绘制装饰边框
+        if scale > 0.8:
+            border_size = int(50 * scale)
+            cv2.rectangle(self.canvas, 
+                         (text_x - border_size, text_y - text_height - border_size),
+                         (text_x + text_width + border_size, text_y + baseline + border_size),
+                         (100, 100, 100), 2)
+
+class CanvasPlayCardsDetector(PlayCardsDetector):
+    """
+    扩展的牌型检测器，支持画布渲染
+    """
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.canvas_renderer = None
+        
+    def initialize_canvas(self, width, height):
+        """
+        初始化画布渲染器
+        
+        Args:
+            width (int): 画布宽度
+            height (int): 画布高度
+        """
+        self.canvas_renderer = CanvasRenderer(width, height)
+    
+    def run_detection_with_canvas(self, source=0):
+        """
+        运行检测程序（带画布显示）
+        
+        Args:
+            source: 视频源（0为摄像头，或视频文件路径）
+        """
+        # 初始化视频捕获
+        cap = cv2.VideoCapture(source)
+        if not cap.isOpened():
+            print(f"错误：无法打开视频源 {source}")
+            return
+        
+        # 获取视频信息
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        
+        # 初始化画布
+        self.initialize_canvas(width, height)
+        
+        print(f"视频流信息: {width}x{height} @ {fps}fps")
+        print(f"关键帧提取: {'启用' if self.use_keyframe_extraction else '禁用'}")
+        print(f"多线程处理: {'启用' if self.enable_threading else '禁用'}")
+        print(f"图像预处理: {'启用' if self.enable_preprocessing else '禁用'}")
+        print(f"帧差检测: {'启用' if self.enable_frame_difference else '禁用'}")
+        print(f"预处理预览: {'启用' if self.show_preprocessing_preview else '禁用'}")
+        print(f"牌型识别: {'启用' if self.show_patterns else '禁用'}")
+        print(f"画布渲染: 启用")
+        print("\n按键控制:")
+        print("  q: 退出程序")
+        print("  k: 切换关键帧提取")
+        print("  t: 切换多线程处理")
+        print("  p: 切换图像预处理")
+        print("  d: 切换帧差检测")
+        print("  v: 切换预处理预览")
+        print("  r: 切换牌型识别显示")
+        print("  s: 显示统计信息")
+        
+        try:
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    print("警告：无法读取帧")
+                    break
+                
+                # 检测和识别
+                detected_cards, pattern_result, preprocessing_info = self.detect_and_recognize(frame)
+                
+                # 绘制检测结果
+                display_frame = frame.copy()
+                
+                if detected_cards:
+                    display_frame = self.draw_detection_results(display_frame, detected_cards)
+                
+                # 绘制牌型信息
+                if self.show_patterns and pattern_result:
+                    display_frame = self.draw_pattern_info(display_frame, pattern_result)
+                    display_frame = self.draw_pattern_highlights(display_frame, pattern_result)
+                
+                # 绘制预处理预览
+                if self.show_preprocessing_preview and preprocessing_info:
+                    self._show_preprocessing_preview(display_frame, preprocessing_info)
+                
+                # 更新画布
+                canvas = self.canvas_renderer.update_canvas(pattern_result, detected_cards)
+                
+                # 显示窗口
+                cv2.imshow('Playing Cards Detection', display_frame)
+                cv2.imshow('Pattern Canvas', canvas)
+                
+                # 处理按键
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord('q'):
+                    break
+                elif key == ord('k'):
+                    self.toggle_keyframe_extraction()
+                elif key == ord('t'):
+                    self.toggle_threading()
+                elif key == ord('p'):
+                    self.toggle_preprocessing()
+                elif key == ord('d'):
+                    self.toggle_frame_difference()
+                elif key == ord('v'):
+                    self.toggle_preprocessing_preview()
+                elif key == ord('r'):
+                    self.toggle_pattern_display()
+                elif key == ord('s'):
+                    self.print_final_statistics()
+        
+        except KeyboardInterrupt:
+            print("\n程序被用户中断")
+        
+        finally:
+            # 清理资源
+            cap.release()
+            cv2.destroyAllWindows()
+            
+            # 打印最终统计信息
+            self.print_final_statistics()
+
+def main():
+    """
+    主函数
+    """
+    parser = argparse.ArgumentParser(description='Playing Cards Detection with Canvas Render')
+    parser.add_argument('--source', type=str, default='0', 
+                       help='Video source (0 for camera, or video file path)')
+    parser.add_argument('--model', type=str, default='yolov8s_playing_cards.pt',
+                       help='Path to YOLOv8 model file')
+    parser.add_argument('--conf', type=float, default=0.5,
+                       help='Confidence threshold')
+    parser.add_argument('--enable-keyframe', action='store_true',
+                       help='Enable keyframe extraction')
+    parser.add_argument('--enable-threading', action='store_true',
+                       help='Enable multi-threading')
+    parser.add_argument('--enable-preprocessing', action='store_true',
+                       help='Enable image preprocessing')
+    parser.add_argument('--enable-frame-difference', action='store_true',
+                       help='Enable frame difference detection')
+    parser.add_argument('--show-preprocessing-preview', action='store_true',
+                       help='Show preprocessing preview')
+    
+    args = parser.parse_args()
+    
+    # 处理视频源参数
+    source = args.source
+    if source.isdigit():
+        source = int(source)
+    
+    # 检查模型文件
+    if not os.path.exists(args.model):
+        print(f"错误：找不到模型文件 {args.model}")
+        return
+    
+    # 创建检测器
+    detector = CanvasPlayCardsDetector(
+        model_path=args.model,
+        confidence_threshold=args.conf,
+        use_keyframe_extraction=args.enable_keyframe,
+        enable_threading=args.enable_threading,
+        enable_preprocessing=args.enable_preprocessing,
+        enable_frame_difference=args.enable_frame_difference,
+        show_preprocessing_preview=args.show_preprocessing_preview
+    )
+    
+    # 运行检测
+    detector.run_detection_with_canvas(source)
+
+if __name__ == '__main__':
+    main()
