@@ -195,8 +195,10 @@ class CanvasRenderer:
         
         # 尝试加载中文字体，如果失败则使用默认字体
         try:
-            # macOS系统字体路径
+            # 指定的中文字体路径
             font_paths = [
+                "/Users/wangmorgan/MProject/Linux/cards/realtime-cards-detection/xnxs.ttc",
+                # macOS系统字体路径
                 "/System/Library/Fonts/STHeiti Light.ttc",
                 "/System/Library/Fonts/PingFang.ttc",
                 "/System/Library/Fonts/Hiragino Sans GB.ttc",
