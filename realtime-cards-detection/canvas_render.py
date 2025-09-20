@@ -291,7 +291,7 @@ class CanvasRenderer:
             text_x = center_x - estimated_text_width // 2
             text_y = center_y + estimated_text_height // 2
         
-        # 绘制半透明背景
+        # 绘制半透明背景（可选）
         if scale > 0.5:
             padding = int(10 * scale)
             bg_x1 = text_x - padding
@@ -299,10 +299,10 @@ class CanvasRenderer:
             bg_x2 = text_x + estimated_text_width + padding
             bg_y2 = text_y + padding
             
-            # 创建半透明背景
+            # 创建更透明的深灰色背景，减少视觉干扰
             overlay = self.canvas.copy()
-            cv2.rectangle(overlay, (bg_x1, bg_y1), (bg_x2, bg_y2), (0, 0, 0), -1)
-            cv2.addWeighted(overlay, 0.7, self.canvas, 0.3, 0, self.canvas)
+            cv2.rectangle(overlay, (bg_x1, bg_y1), (bg_x2, bg_y2), (40, 40, 40), -1)
+            cv2.addWeighted(overlay, 0.01, self.canvas, 0.99, 0, self.canvas)
         
         # 使用中文字体绘制文本
         self.canvas = self.draw_chinese_text(
