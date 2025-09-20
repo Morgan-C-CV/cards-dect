@@ -212,7 +212,7 @@ class RealtimeCardsDetector:
                     y_offset = 110
                     cv2.putText(frame, "Detected Cards:", (10, y_offset), 
                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-                    for i, card in enumerate(detected_cards[:5]):  # 最多显示5张牌
+                    for i, card in enumerate(detected_cards[:15]):  # 最多显示15张牌
                         y_offset += 30
                         text = f"{card['name']} ({card['confidence']:.2f})"
                         cv2.putText(frame, text, (10, y_offset), 
