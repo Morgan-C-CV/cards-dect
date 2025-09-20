@@ -27,6 +27,9 @@ class CanvasRenderer:
         self.height = height
         self.canvas = np.zeros((height, width, 3), dtype=np.uint8)
         
+        # 背景亮度控制
+        self.background_brightness = 0.0  # 背景亮度 (0.0-1.0)
+        
         # 动画相关参数
         self.animation_duration = 1.85  # 总动画时长（秒）
         self.scale_up_duration = 0.3    # 放大阶段时长
@@ -40,6 +43,15 @@ class CanvasRenderer:
         self.is_animating = False
         self.last_pattern_time = 0
         self.pattern_interval = 2.0     # 每2秒显示一次
+        
+    def adjust_brightness(self, delta):
+        """
+        调节背景亮度
+        
+        Args:
+            delta (float): 亮度变化量 (-1.0 到 1.0)
+        """
+        self.background_brightness = max(0.0, min(1.0, self.background_brightness + delta))
         
     def start_pattern_animation(self, pattern_text, card_positions=None):
         """
@@ -106,8 +118,9 @@ class CanvasRenderer:
             pattern_result: 牌型识别结果
             detected_cards: 检测到的单张牌
         """
-        # 清空画布
-        self.canvas.fill(0)
+        # 清空画布并应用背景亮度
+        brightness_value = int(255 * self.background_brightness)
+        self.canvas.fill(brightness_value)
         
         # 计算牌的中心位置用于文字显示
         card_positions = []
@@ -356,6 +369,8 @@ class CanvasPlayCardsDetector(PlayCardsDetector):
         print("  v: 切换预处理预览")
         print("  r: 切换牌型识别显示")
         print("  s: 显示统计信息")
+        print("  w: 背景变亮")
+        print("  x: 背景变暗")
         
         try:
             while True:
@@ -391,6 +406,7 @@ class CanvasPlayCardsDetector(PlayCardsDetector):
                 
                 # 处理按键
                 key = cv2.waitKey(1) & 0xFF
+                
                 if key == ord('q'):
                     break
                 elif key == ord('k'):
@@ -407,6 +423,12 @@ class CanvasPlayCardsDetector(PlayCardsDetector):
                     self.toggle_pattern_display()
                 elif key == ord('s'):
                     self.print_final_statistics()
+                elif key == ord('w'):  # w键：背景变亮
+                    self.canvas_renderer.adjust_brightness(0.1)
+                    print(f"背景亮度: {self.canvas_renderer.background_brightness:.1f}")
+                elif key == ord('x'):  # x键：背景变暗
+                    self.canvas_renderer.adjust_brightness(-0.1)
+                    print(f"背景亮度: {self.canvas_renderer.background_brightness:.1f}")
         
         except KeyboardInterrupt:
             print("\n程序被用户中断")
