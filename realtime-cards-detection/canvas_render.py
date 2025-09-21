@@ -210,7 +210,7 @@ class CanvasRenderer:
         try:
             # 指定的中文字体路径
             font_paths = [
-                "/Users/wangmorgan/MProject/Linux/cards/realtime-cards-detection/xnxs.ttc",
+                # "/Users/wangmorgan/MProject/Linux/cards/realtime-cards-detection/xnxs.ttc",
                 # macOS系统字体路径
                 "/System/Library/Fonts/STHeiti Light.ttc",
                 "/System/Library/Fonts/PingFang.ttc",
@@ -263,7 +263,7 @@ class CanvasRenderer:
             card_positions (list): 牌的位置列表
         """
         # 计算字体大小
-        base_font_size = 48
+        base_font_size = 96
         font_size = max(16, int(base_font_size * scale))
         
         # 使用PIL获取文本尺寸（近似计算）

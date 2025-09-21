@@ -40,9 +40,12 @@ class ImagePreprocessor:
     - 预处理管道
     """
     
-    def __init__(self):
+    def __init__(self, frame_buffer_size=10):
         """
         初始化图像预处理器
+        
+        Args:
+            frame_buffer_size: 帧缓冲区大小，用于帧差检测
         """
         # 预定义的滤波核
         self.kernels = {
@@ -54,11 +57,17 @@ class ImagePreprocessor:
         # CLAHE对象
         self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         
+        # 帧差检测相关
+        self.frame_buffer_size = frame_buffer_size
+        self.frame_buffer = []
+        self.frame_timestamps = []
+        
         # 统计信息
         self.stats = {
             'operations_count': 0,
             'processing_times': [],
-            'last_operation': None
+            'last_operation': None,
+            'frame_differences_computed': 0
         }
     
     def apply_filter(self, 
@@ -383,6 +392,157 @@ class ImagePreprocessor:
         self._update_stats('mask', time.time() - start_time)
         return mask
     
+    def add_frame(self, frame: np.ndarray, timestamp: Optional[float] = None) -> None:
+        """
+        添加帧到缓冲区
+        
+        Args:
+            frame: 输入帧
+            timestamp: 时间戳，如果为None则使用当前时间
+        """
+        if timestamp is None:
+            timestamp = time.time()
+        
+        # 转换为灰度图像以节省内存
+        if len(frame.shape) == 3:
+            gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        else:
+            gray_frame = frame.copy()
+        
+        self.frame_buffer.append(gray_frame)
+        self.frame_timestamps.append(timestamp)
+        
+        # 保持缓冲区大小
+        if len(self.frame_buffer) > self.frame_buffer_size:
+            self.frame_buffer.pop(0)
+            self.frame_timestamps.pop(0)
+    
+    def compute_frame_difference(self, 
+                                frame_offset: int = 1, 
+                                method: str = 'absolute',
+                                threshold: int = 30) -> Optional[Tuple[np.ndarray, float, Dict[str, Any]]]:
+        """
+        计算当前帧与前第N帧的差异
+        
+        Args:
+            frame_offset: 帧间隔，1表示与前一帧比较，2表示与前两帧比较，以此类推
+            method: 差异计算方法 ('absolute', 'squared', 'weighted')
+            threshold: 二值化阈值
+            
+        Returns:
+            (差异图像, 差异强度, 统计信息) 或 None
+        """
+        start_time = time.time()
+        
+        if len(self.frame_buffer) < frame_offset + 1:
+            return None
+        
+        current_frame = self.frame_buffer[-1]
+        reference_frame = self.frame_buffer[-(frame_offset + 1)]
+        
+        # 确保帧大小一致
+        if current_frame.shape != reference_frame.shape:
+            reference_frame = cv2.resize(reference_frame, 
+                                       (current_frame.shape[1], current_frame.shape[0]))
+        
+        # 计算差异
+        if method == 'absolute':
+            diff = cv2.absdiff(current_frame, reference_frame)
+        elif method == 'squared':
+            diff = cv2.pow(current_frame.astype(np.float32) - reference_frame.astype(np.float32), 2)
+            diff = np.sqrt(diff).astype(np.uint8)
+        elif method == 'weighted':
+            # 加权差异，对亮度变化更敏感
+            diff = cv2.absdiff(current_frame, reference_frame)
+            # 应用高斯权重
+            kernel = cv2.getGaussianKernel(5, 1.0)
+            kernel = kernel @ kernel.T
+            diff = cv2.filter2D(diff, -1, kernel)
+        else:
+            raise ValueError(f"未知的差异计算方法: {method}")
+        
+        # 应用阈值
+        _, binary_diff = cv2.threshold(diff, threshold, 255, cv2.THRESH_BINARY)
+        
+        # 计算差异强度
+        diff_intensity = np.mean(diff) / 255.0
+        
+        # 统计信息
+        stats = {
+            'frame_offset': frame_offset,
+            'method': method,
+            'threshold': threshold,
+            'diff_intensity': diff_intensity,
+            'changed_pixels': np.sum(binary_diff > 0),
+            'total_pixels': binary_diff.size,
+            'change_ratio': np.sum(binary_diff > 0) / binary_diff.size,
+            'processing_time': time.time() - start_time
+        }
+        
+        self.stats['frame_differences_computed'] += 1
+        self._update_stats('frame_difference', time.time() - start_time)
+        
+        return binary_diff, diff_intensity, stats
+    
+    def compute_multi_frame_difference(self, 
+                                     frame_offsets: List[int] = [1, 3, 5],
+                                     method: str = 'absolute',
+                                     threshold: int = 30) -> Dict[int, Optional[Tuple[np.ndarray, float, Dict[str, Any]]]]:
+        """
+        计算与多个不同间隔帧的差异
+        
+        Args:
+            frame_offsets: 帧间隔列表
+            method: 差异计算方法
+            threshold: 二值化阈值
+            
+        Returns:
+            字典，键为帧间隔，值为差异结果
+        """
+        results = {}
+        
+        for offset in frame_offsets:
+            result = self.compute_frame_difference(offset, method, threshold)
+            results[offset] = result
+        
+        return results
+    
+    def get_motion_intensity(self, frame_offset: int = 1) -> float:
+        """
+        获取运动强度
+        
+        Args:
+            frame_offset: 帧间隔
+            
+        Returns:
+            运动强度 (0.0 - 1.0)
+        """
+        result = self.compute_frame_difference(frame_offset, method='absolute', threshold=20)
+        if result is None:
+            return 0.0
+        
+        _, diff_intensity, _ = result
+        return diff_intensity
+    
+    def is_frame_buffer_ready(self, min_frames: int = 2) -> bool:
+        """
+        检查帧缓冲区是否准备就绪
+        
+        Args:
+            min_frames: 最小帧数要求
+            
+        Returns:
+            是否准备就绪
+        """
+        return len(self.frame_buffer) >= min_frames
+    
+    def clear_frame_buffer(self) -> None:
+        """
+        清空帧缓冲区
+        """
+        self.frame_buffer.clear()
+        self.frame_timestamps.clear()
+    
     def _update_stats(self, operation: str, processing_time: float) -> None:
         """
         更新统计信息
@@ -440,5 +600,37 @@ PREDEFINED_PIPELINES = {
         {'type': 'filter', 'filter_type': 'gaussian', 'kernel_size': (5, 5)},
         {'type': 'colorspace', 'conversion': cv2.COLOR_BGR2GRAY},
         {'type': 'enhancement', 'enhancement_type': 'clahe'}
+    ],
+    
+    'frame_difference_prep': [
+        {'type': 'filter', 'filter_type': 'gaussian', 'kernel_size': (3, 3)},
+        {'type': 'colorspace', 'conversion': cv2.COLOR_BGR2GRAY}
     ]
+}
+
+# 帧差检测配置
+FRAME_DIFFERENCE_CONFIGS = {
+    'default': {
+        'frame_offset': 1,
+        'method': 'absolute',
+        'threshold': 30
+    },
+    
+    'sensitive': {
+        'frame_offset': 1,
+        'method': 'weighted',
+        'threshold': 20
+    },
+    
+    'long_term': {
+        'frame_offset': 5,
+        'method': 'absolute',
+        'threshold': 40
+    },
+    
+    'multi_scale': {
+        'frame_offsets': [1, 3, 5],
+        'method': 'absolute',
+        'threshold': 30
+    }
 }

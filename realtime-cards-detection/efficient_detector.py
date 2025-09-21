@@ -37,7 +37,10 @@ class EfficientCardsDetector:
                  enable_threading=True,
                  enable_preprocessing=False,
                  enable_frame_difference=False,
-                 show_preprocessing_preview=False):
+                 show_preprocessing_preview=False,
+                 frame_difference_offset=1,
+                 frame_difference_method='absolute',
+                 frame_buffer_size=10):
         """
         初始化高效扑克牌检测器
         
@@ -64,16 +67,17 @@ class EfficientCardsDetector:
                 motion_threshold=800
             )
         
+        # 帧差检测配置
+        self.frame_difference_offset = frame_difference_offset
+        self.frame_difference_method = frame_difference_method
+        self.frame_buffer_size = frame_buffer_size
+        
         # 预处理组件
         if PREPROCESSING_AVAILABLE:
-            if self.enable_preprocessing:
-                self.preprocessor = ImagePreprocessor()
-                self.preprocessing_pipeline = self._create_preprocessing_pipeline()
-            
-            if self.enable_frame_difference:
-                self.frame_detector = FrameDifferenceDetector(
-                    frame_buffer_size=5
-                )
+            if self.enable_preprocessing or self.enable_frame_difference:
+                self.preprocessor = ImagePreprocessor(frame_buffer_size=frame_buffer_size)
+                if self.enable_preprocessing:
+                    self.preprocessing_pipeline = self._create_preprocessing_pipeline()
         
         # 预处理窗口名称
         self.preprocessing_windows = {
@@ -104,7 +108,12 @@ class EfficientCardsDetector:
             'keyframes_extracted': 0,
             'start_time': time.time(),
             'total_detection_time': 0,
-            'frames_saved': 0
+            'frames_saved': 0,
+            'cache_hits': 0,
+            'detections_made': 0,
+            'fps_history': deque(maxlen=30),
+            'frame_differences_computed': 0,
+            'preprocessing_operations': 0
         }
         
         # 检测缓存相关
@@ -158,25 +167,31 @@ class EfficientCardsDetector:
         result_info = {
             'preprocessed_frame': frame,
             'difference_mask': None,
-            'combined_result': frame
+            'combined_result': frame,
+            'difference_stats': None
         }
         
         # 应用图像预处理
         if self.enable_preprocessing:
             result_info['preprocessed_frame'] = self.preprocessing_pipeline(frame)
+            self.stats['preprocessing_operations'] += 1
         
         # 应用帧差检测
         if self.enable_frame_difference:
             # 添加帧到缓冲区
-            self.frame_detector.add_frame(result_info['preprocessed_frame'])
+            self.preprocessor.add_frame(result_info['preprocessed_frame'])
             
             # 获取帧差
-            if self.frame_detector.is_ready():
-                diff_result = self.frame_detector.get_frame_difference(
-                    frame_offset=3, method='absolute'
+            if self.preprocessor.is_frame_buffer_ready(self.frame_difference_offset + 1):
+                diff_result = self.preprocessor.compute_frame_difference(
+                    frame_offset=self.frame_difference_offset, 
+                    method=self.frame_difference_method,
+                    threshold=30
                 )
                 if diff_result:
-                    difference_mask, _, _ = diff_result
+                    difference_mask, diff_intensity, stats = diff_result
+                    result_info['difference_stats'] = stats
+                    self.stats['frame_differences_computed'] += 1
                 else:
                     difference_mask = np.zeros(result_info['preprocessed_frame'].shape[:2], dtype=np.uint8)
             else:
@@ -332,16 +347,7 @@ class EfficientCardsDetector:
             self.detection_thread = None
             self.thread_running = False
         
-        # 统计信息
-        self.stats = {
-            'total_frames': 0,
-            'processed_frames': 0,
-            'keyframes_extracted': 0,
-            'detections_made': 0,
-            'cache_hits': 0,
-            'start_time': time.time(),
-            'fps_history': deque(maxlen=30)
-        }
+        # 统计信息已在上面定义
     
     def extract_card_info(self, card_name):
         """
@@ -726,7 +732,9 @@ class EfficientCardsDetector:
             'detections_made': 0,
             'cache_hits': 0,
             'start_time': time.time(),
-            'fps_history': deque(maxlen=30)
+            'fps_history': deque(maxlen=30),
+            'frame_differences_computed': 0,
+            'preprocessing_operations': 0
         }
         
         if self.use_keyframe_extraction and hasattr(self, 'keyframe_extractor'):
@@ -751,7 +759,20 @@ class EfficientCardsDetector:
         print(f"缓存命中: {self.stats['cache_hits']}")
         print(f"缓存命中率: {self.stats['cache_hits']/max(1, self.stats['total_frames']):.1%}")
         
+        # 预处理统计
+        if self.enable_preprocessing or self.enable_frame_difference:
+            print("\n=== 预处理统计 ===")
+            if self.enable_preprocessing:
+                print(f"预处理操作数: {self.stats['preprocessing_operations']}")
+            if self.enable_frame_difference:
+                print(f"帧差计算数: {self.stats['frame_differences_computed']}")
+                print(f"帧差计算率: {self.stats['frame_differences_computed']/max(1, self.stats['total_frames']):.1%}")
+                print(f"帧间隔设置: {self.frame_difference_offset}")
+                print(f"帧差方法: {self.frame_difference_method}")
+                print(f"帧缓冲区大小: {self.frame_buffer_size}")
+        
         if elapsed_time > 0:
+            print(f"\n=== FPS统计 ===")
             print(f"平均FPS: {self.stats['total_frames']/elapsed_time:.1f}")
             print(f"处理FPS: {self.stats['processed_frames']/elapsed_time:.1f}")
 
@@ -780,6 +801,13 @@ def main():
                        help='启用帧差检测')
     parser.add_argument('--show-preprocessing-preview', action='store_true',
                        help='显示预处理预览窗口')
+    parser.add_argument('--frame-offset', type=int, default=1,
+                       help='帧差检测的帧间隔（默认为1，即与前1帧比较）')
+    parser.add_argument('--frame-method', type=str, default='absolute',
+                       choices=['absolute', 'squared', 'normalized'],
+                       help='帧差计算方法')
+    parser.add_argument('--frame-buffer-size', type=int, default=10,
+                       help='帧缓冲区大小（默认为10帧）')
     
     args = parser.parse_args()
     
@@ -804,7 +832,10 @@ def main():
         enable_threading=not args.no_threading,
         enable_preprocessing=args.enable_preprocessing,
         enable_frame_difference=args.enable_frame_difference,
-        show_preprocessing_preview=args.show_preprocessing_preview
+        show_preprocessing_preview=args.show_preprocessing_preview,
+        frame_difference_offset=args.frame_offset,
+        frame_difference_method=args.frame_method,
+        frame_buffer_size=args.frame_buffer_size
     )
     
     # 开始检测
