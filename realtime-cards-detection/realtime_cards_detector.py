@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-实时视频流扑克牌检测系统
-基于YOLOv8的扑克牌识别，支持从摄像头或视频文件获取实时视频流
+Real-time playing cards detection system
+Based on YOLOv8 for playing card recognition, supports real-time video stream from camera or video file
 """
 
 import cv2
@@ -15,17 +15,11 @@ from collections import defaultdict
 
 class RealtimeCardsDetector:
     def __init__(self, model_path="yolov8s_playing_cards.pt", confidence_threshold=0.5):
-        """
-        初始化实时扑克牌检测器
-        
-        Args:
-            model_path (str): YOLO模型文件路径
-            confidence_threshold (float): 置信度阈值
-        """
+        """Initialize real-time cards detector"""
         self.model = YOLO(model_path)
         self.confidence_threshold = confidence_threshold
         
-        # 扑克牌类别映射
+        # Playing card class mapping
         self.card_classes = {
             0: '10C', 1: '10D', 2: '10H', 3: '10S',
             4: '2C', 5: '2D', 6: '2H', 7: '2S',
@@ -42,12 +36,12 @@ class RealtimeCardsDetector:
             48: 'QC', 49: 'QD', 50: 'QH', 51: 'QS'
         }
         
-        # 花色颜色映射（用于显示）
+        # Suit color mapping for display
         self.suit_colors = {
-            'C': (0, 0, 0),      # 梅花 - 黑色
-            'S': (0, 0, 0),      # 黑桃 - 黑色
-            'H': (0, 0, 255),    # 红心 - 红色
-            'D': (0, 0, 255)     # 方块 - 红色
+            'C': (0, 0, 0),      # Clubs - Black
+            'S': (0, 0, 0),      # Spades - Black
+            'H': (0, 0, 255),    # Hearts - Red
+            'D': (0, 0, 255)     # Diamonds - Red
         }
         
         # 统计信息
@@ -57,15 +51,7 @@ class RealtimeCardsDetector:
         self.start_time = time.time()
     
     def extract_card_info(self, card_name):
-        """
-        从扑克牌名称中提取数字和花色
-        
-        Args:
-            card_name (str): 扑克牌名称，如 'AC', '10H'
-            
-        Returns:
-            tuple: (数字, 花色)
-        """
+        """Extract number and suit from card name"""
         if len(card_name) == 2:
             return card_name[0], card_name[1]
         elif len(card_name) == 3:
@@ -74,36 +60,24 @@ class RealtimeCardsDetector:
             return card_name, ''
     
     def draw_detection_results(self, frame, results):
-        """
-        在帧上绘制检测结果
-        
-        Args:
-            frame: 输入帧
-            results: YOLO检测结果
-            
-        Returns:
-            frame: 绘制了检测结果的帧
-        """
+        """Draw detection results on frame"""
         detected_cards = []
         
         for result in results:
             boxes = result.boxes
             if boxes is not None:
                 for box in boxes:
-                    # 获取边界框坐标
                     x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
                     confidence = box.conf[0].cpu().numpy()
                     class_id = int(box.cls[0].cpu().numpy())
                     
-                    # 过滤低置信度检测
                     if confidence < self.confidence_threshold:
                         continue
                     
-                    # 获取扑克牌信息
                     card_name = self.card_classes.get(class_id, f"Unknown_{class_id}")
                     number, suit = self.extract_card_info(card_name)
                     
-                    # 记录检测统计
+                    # Record detection statistics
                     self.detection_stats[card_name] += 1
                     detected_cards.append({
                         'name': card_name,
@@ -128,16 +102,7 @@ class RealtimeCardsDetector:
         return frame, detected_cards
     
     def draw_statistics(self, frame):
-        """
-        在帧上绘制统计信息
-        
-        Args:
-            frame: 输入帧
-            
-        Returns:
-            frame: 绘制了统计信息的帧
-        """
-        # 计算FPS
+        """Draw statistics on frame"""
         current_time = time.time()
         if current_time - self.start_time >= 1.0:
             fps = self.fps_counter / (current_time - self.start_time)
@@ -146,33 +111,23 @@ class RealtimeCardsDetector:
         else:
             fps = 0
         
-        # 绘制FPS
         cv2.putText(frame, f"FPS: {fps:.1f}", (10, 30), 
                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
         
-        # 绘制帧计数
         cv2.putText(frame, f"Frame: {self.frame_count}", (10, 70), 
                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
         
         return frame
     
     def process_video_stream(self, source=0, save_output=False, output_path="output.mp4"):
-        """
-        处理视频流
-        
-        Args:
-            source: 视频源（0为摄像头，或视频文件路径）
-            save_output (bool): 是否保存输出视频
-            output_path (str): 输出视频路径
-        """
-        # 打开视频流
+        """Process video stream"""
         cap = cv2.VideoCapture(source)
         
         if not cap.isOpened():
-            print(f"错误: 无法打开视频源 {source}")
+            print(f"Error: Cannot open video source {source}")
             return
         
-        # 获取视频属性
+        # Get video properties
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         fps = int(cap.get(cv2.CAP_PROP_FPS)) or 30
@@ -192,57 +147,48 @@ class RealtimeCardsDetector:
             while True:
                 ret, frame = cap.read()
                 if not ret:
-                    print("视频流结束或读取失败")
+                    print("Video stream ended or failed to read")
                     break
                 
                 self.frame_count += 1
                 self.fps_counter += 1
                 
-                # 进行检测
                 results = self.model(frame, verbose=False)
                 
-                # 绘制检测结果
                 frame, detected_cards = self.draw_detection_results(frame, results)
                 
-                # 绘制统计信息
                 frame = self.draw_statistics(frame)
                 
-                # 显示当前检测到的扑克牌
                 if detected_cards:
                     y_offset = 110
                     cv2.putText(frame, "Detected Cards:", (10, y_offset), 
                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-                    for i, card in enumerate(detected_cards[:15]):  # 最多显示15张牌
+                    for i, card in enumerate(detected_cards[:15]):
                         y_offset += 30
                         text = f"{card['name']} ({card['confidence']:.2f})"
                         cv2.putText(frame, text, (10, y_offset), 
                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
                 
-                # 保存输出视频
                 if save_output and out is not None:
                     out.write(frame)
                 
-                # 显示帧
-                cv2.imshow('实时扑克牌检测', frame)
+                cv2.imshow('Real-time Cards Detection', frame)
                 
-                # 处理按键
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord('q'):
                     break
                 elif key == ord('s'):
-                    # 保存当前帧
                     timestamp = int(time.time())
                     filename = f"frame_{timestamp}.jpg"
                     cv2.imwrite(filename, frame)
-                    print(f"已保存帧: {filename}")
+                    print(f"Frame saved: {filename}")
                 elif key == ord('r'):
-                    # 重置统计
                     self.detection_stats.clear()
                     self.frame_count = 0
-                    print("统计信息已重置")
+                    print("Statistics reset")
         
         except KeyboardInterrupt:
-            print("\n检测被用户中断")
+            print("\nDetection interrupted by user")
         
         finally:
             # 清理资源
@@ -251,69 +197,61 @@ class RealtimeCardsDetector:
                 out.release()
             cv2.destroyAllWindows()
             
-            # 打印最终统计
             self.print_final_statistics()
     
     def print_final_statistics(self):
-        """
-        打印最终统计信息
-        """
-        print("\n=== 检测统计 ===")
-        print(f"总帧数: {self.frame_count}")
+        """Print final statistics"""
+        print("\n=== Detection Statistics ===")
+        print(f"Total frames: {self.frame_count}")
         
         if self.detection_stats:
-            print("\n检测到的扑克牌:")
+            print("\nDetected cards:")
             sorted_cards = sorted(self.detection_stats.items(), key=lambda x: x[1], reverse=True)
             for card, count in sorted_cards:
                 number, suit = self.extract_card_info(card)
-                print(f"  {card} ({number} of {suit}): {count} 次")
+                print(f"  {card} ({number} of {suit}): {count} times")
             
-            # 按花色统计
             suit_stats = defaultdict(int)
             for card, count in self.detection_stats.items():
                 _, suit = self.extract_card_info(card)
                 suit_stats[suit] += count
             
-            print("\n按花色统计:")
-            suit_names = {'C': '梅花', 'D': '方块', 'H': '红心', 'S': '黑桃'}
+            print("\nBy suit:")
+            suit_names = {'C': 'Clubs', 'D': 'Diamonds', 'H': 'Hearts', 'S': 'Spades'}
             for suit, count in suit_stats.items():
                 suit_name = suit_names.get(suit, suit)
-                print(f"  {suit_name} ({suit}): {count} 次")
+                print(f"  {suit_name} ({suit}): {count} times")
         else:
-            print("未检测到任何扑克牌")
+            print("No cards detected")
 
 def main():
-    parser = argparse.ArgumentParser(description='实时扑克牌检测系统')
+    parser = argparse.ArgumentParser(description='Real-time playing cards detection system')
     parser.add_argument('--source', type=str, default='0', 
-                       help='视频源 (0为摄像头, 或视频文件路径)')
+                       help='Video source (0 for camera, or video file path)')
     parser.add_argument('--model', type=str, default='yolov8s_playing_cards.pt',
-                       help='YOLO模型文件路径')
+                       help='YOLO model file path')
     parser.add_argument('--confidence', type=float, default=0.5,
-                       help='置信度阈值')
+                       help='Confidence threshold')
     parser.add_argument('--save', action='store_true',
-                       help='保存输出视频')
+                       help='Save output video')
     parser.add_argument('--output', type=str, default='output.mp4',
-                       help='输出视频文件路径')
+                       help='Output video file path')
     
     args = parser.parse_args()
     
-    # 处理视频源参数
     source = args.source
     if source.isdigit():
         source = int(source)
     elif not os.path.exists(source):
-        print(f"错误: 视频文件不存在: {source}")
+        print(f"Error: Video source does not exist: {source}")
         return
     
-    # 检查模型文件
     if not os.path.exists(args.model):
-        print(f"错误: 模型文件不存在: {args.model}")
+        print(f"Error: Model file does not exist: {args.model}")
         return
     
-    # 创建检测器
     detector = RealtimeCardsDetector(args.model, args.confidence)
     
-    # 开始检测
     detector.process_video_stream(source, args.save, args.output)
 
 if __name__ == "__main__":

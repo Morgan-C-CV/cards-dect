@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 Canvas Render Demo - Playing Cards Detection with Pattern Display
-基于playcardsdetect.py，添加独立的画布窗口显示牌型识别结果
 """
 
 import cv2
@@ -20,33 +19,31 @@ import pygame
 import threading
 
 class CanvasRenderer:
-    """
-    画布渲染器 - 负责在独立窗口中显示牌型识别结果
-    """
+    """Canvas renderer for displaying pattern recognition results"""
     
     def __init__(self, width, height):
         self.width = width
         self.height = height
         self.canvas = np.zeros((height, width, 3), dtype=np.uint8)
         
-        # 背景亮度控制
-        self.background_brightness = 0.0  # 背景亮度 (0.0-1.0)
+        # Background brightness control
+        self.background_brightness = 0.0
         
-        # 动画相关参数
-        self.animation_duration = 1.85  # 总动画时长（秒）
-        self.scale_up_duration = 0.3    # 放大阶段时长
-        self.scale_down_duration = 0.05 # 缩小阶段时长
-        self.display_duration = 1.5     # 显示时长
+        # Animation parameters
+        self.animation_duration = 1.85
+        self.scale_up_duration = 0.3
+        self.scale_down_duration = 0.05
+        self.display_duration = 1.5
         
-        # 当前动画状态
+        # Animation state
         self.current_pattern = None
-        self.current_positions = []     # 初始化牌位置列表
+        self.current_positions = []
         self.animation_start_time = 0
         self.is_animating = False
         self.last_pattern_time = 0
-        self.pattern_interval = 2.0     # 每2秒显示一次
+        self.pattern_interval = 2.0
         
-        # 视频播放相关
+        # Video playback
         self.video_cap = None
         self.is_playing_video = False
         self.video_start_time = 0
@@ -54,35 +51,25 @@ class CanvasRenderer:
         self.video_path = "/Users/wangmorgan/MProject/Linux/cards/realtime-cards-detection/assets/explode1.mp4"
         self.audio_path = "/Users/wangmorgan/MProject/Linux/cards/realtime-cards-detection/assets/explode1.mp3"
         self.last_bomb_time = 0
-        self.bomb_interval = 3.0  # 炸弹动画间隔3秒
+        self.bomb_interval = 3.0
         
-        # 音频播放相关
+        # Audio playback
         self.audio_initialized = False
         self.is_playing_audio = False
         self.audio_thread = None
         self.init_audio()
         
     def init_audio(self):
-        """
-        初始化音频系统
-        """
+        """Initialize audio system"""
         try:
             pygame.mixer.init(frequency=22050, size=-16, channels=2, buffer=512)
             self.audio_initialized = True
-            print("音频系统初始化成功")
         except Exception as e:
-            print(f"音频系统初始化失败: {e}")
             self.audio_initialized = False
     
     def play_audio(self, audio_path):
-        """
-        播放音频文件
-        
-        Args:
-            audio_path (str): 音频文件路径
-        """
+        """Play audio file"""
         if not self.audio_initialized:
-            print("音频系统未初始化")
             return
             
         def audio_worker():
@@ -90,56 +77,35 @@ class CanvasRenderer:
                 pygame.mixer.music.load(audio_path)
                 pygame.mixer.music.play()
                 self.is_playing_audio = True
-                print(f"开始播放音频: {audio_path}")
                 
-                # 等待音频播放完成
                 while pygame.mixer.music.get_busy():
                     time.sleep(0.1)
                     
                 self.is_playing_audio = False
-                print("音频播放完成")
             except Exception as e:
-                print(f"音频播放失败: {e}")
                 self.is_playing_audio = False
         
-        # 如果已经在播放音频，先停止
         if self.is_playing_audio:
             pygame.mixer.music.stop()
             
-        # 在新线程中播放音频
         self.audio_thread = threading.Thread(target=audio_worker)
         self.audio_thread.daemon = True
         self.audio_thread.start()
     
     def stop_audio(self):
-        """
-        停止音频播放
-        """
+        """Stop audio playback"""
         if self.audio_initialized and self.is_playing_audio:
             pygame.mixer.music.stop()
             self.is_playing_audio = False
-            print("音频播放已停止")
     
     def adjust_brightness(self, delta):
-        """
-        调节背景亮度
-        
-        Args:
-            delta (float): 亮度变化量 (-1.0 到 1.0)
-        """
+        """Adjust background brightness"""
         self.background_brightness = max(0.0, min(1.0, self.background_brightness + delta))
         
     def start_pattern_animation(self, pattern_text, card_positions=None):
-        """
-        开始牌型动画
-        
-        Args:
-            pattern_text (str): 要显示的牌型文本
-            card_positions (list): 牌的位置列表
-        """
+        """Start pattern animation"""
         current_time = time.time()
         
-        # 检查是否满足2秒间隔
         if current_time - self.last_pattern_time >= self.pattern_interval:
             self.current_pattern = pattern_text
             self.current_positions = card_positions or []
@@ -148,33 +114,20 @@ class CanvasRenderer:
             self.last_pattern_time = current_time
     
     def get_animation_scale(self, elapsed_time):
-        """
-        根据动画时间计算缩放比例
-        
-        Args:
-            elapsed_time (float): 动画已进行时间
-            
-        Returns:
-            float: 缩放比例
-        """
+        """Calculate animation scale based on elapsed time"""
         if elapsed_time <= self.scale_up_duration:
-            # 放大阶段：从0.1到1.0
             progress = elapsed_time / self.scale_up_duration
             return 0.1 + 0.9 * self.ease_out_back(progress)
         elif elapsed_time <= self.scale_up_duration + self.display_duration:
-            # 显示阶段：保持1.0
             return 1.0
         elif elapsed_time <= self.scale_up_duration + self.display_duration + self.scale_down_duration:
-            # 缩小阶段：从1.0到0.95
             progress = (elapsed_time - self.scale_up_duration - self.display_duration) / self.scale_down_duration
             return 1.0 - 0.05 * progress
         else:
-            # 动画结束
             return 0.0
     
     def ease_out_back(self, t):
-        """
-        缓动函数 - 回弹效果
+        """Easing function with back effect
         
         Args:
             t (float): 进度 (0-1)
@@ -190,50 +143,25 @@ class CanvasRenderer:
         """
         检测是否为炸弹牌型（四个相同牌）
         
-        Args:
-            pattern_result: 牌型识别结果
-            
-        Returns:
-            bool: 是否为炸弹牌型
         """
         if not pattern_result or not pattern_result.get('best_pattern'):
-            print("没有检测到牌型结果")
             return False
             
         best_pattern = pattern_result['best_pattern']
         pattern_type = best_pattern.get('type', '')
-        pattern_desc = best_pattern.get('description', '')
         
-        print(f"检测到牌型: type={pattern_type}, desc={pattern_desc}")
-        
-        # 检查是否为四条（炸弹）
-        is_bomb = pattern_type == 'four_of_a_kind'
-        if is_bomb:
-            print(f"✓ 确认检测到炸弹牌型: {pattern_desc} (type: {pattern_type})")
-        else:
-            print(f"× 非炸弹牌型: {pattern_desc} (type: {pattern_type})")
-        
-        return is_bomb
+        return pattern_type == 'four_of_a_kind'
     
     def start_bomb_video(self):
-        """
-        开始播放炸弹视频
-        """
+        """Start bomb video playback"""
         current_time = time.time()
         
-        # 检查炸弹动画间隔
         if current_time - self.last_bomb_time < self.bomb_interval:
-            print(f"炸弹动画间隔未到，剩余: {self.bomb_interval - (current_time - self.last_bomb_time):.1f}秒")
             return
             
-        print(f"检测到炸弹！开始播放爆炸视频...")
-        
-        # 初始化视频捕获
         if os.path.exists(self.video_path):
-            print(f"视频文件存在: {self.video_path}")
             self.video_cap = cv2.VideoCapture(self.video_path)
             if self.video_cap.isOpened():
-                # 获取视频信息
                 fps = self.video_cap.get(cv2.CAP_PROP_FPS)
                 frame_count = self.video_cap.get(cv2.CAP_PROP_FRAME_COUNT)
                 self.video_duration = frame_count / fps if fps > 0 else 3.0
@@ -241,143 +169,93 @@ class CanvasRenderer:
                 self.is_playing_video = True
                 self.video_start_time = current_time
                 self.last_bomb_time = current_time
-                print(f"开始播放炸弹视频，时长: {self.video_duration:.2f}秒，FPS: {fps:.1f}，帧数: {frame_count}")
                 
-                # 同时播放音频
                 self.play_audio(self.audio_path)
-            else:
-                print(f"无法打开视频文件: {self.video_path}")
-        else:
-            print(f"视频文件不存在: {self.video_path}")
+
     
     def update_video_frame(self):
-        """
-        更新视频帧到画布中心
-        
-        Returns:
-            bool: 是否成功更新视频帧
-        """
-        if not self.is_playing_video:
-            print("视频未在播放状态")
-            return False
-            
-        if not self.video_cap:
-            print("视频捕获对象为空")
+        """Update video frame to canvas center"""
+        if not self.is_playing_video or not self.video_cap:
             return False
             
         current_time = time.time()
         elapsed_time = current_time - self.video_start_time
         
-        # 检查视频是否播放完毕
         if elapsed_time >= self.video_duration:
-            print(f"视频播放完毕，已播放: {elapsed_time:.2f}秒，总时长: {self.video_duration:.2f}秒")
             self.stop_video()
             return False
             
-        # 读取视频帧
         ret, frame = self.video_cap.read()
-        print(f"读取视频帧: ret={ret}, frame shape={frame.shape if ret else 'None'}")
         if not ret:
-            print("无法读取视频帧")
             self.stop_video()
             return False
             
-        # 调整视频帧大小并居中显示
         video_height, video_width = frame.shape[:2]
         
-        # 计算缩放比例，保持宽高比
-        scale_w = self.width * 0.6 / video_width  # 占画布宽度的60%
-        scale_h = self.height * 0.6 / video_height  # 占画布高度的60%
+        scale_w = self.width * 0.6 / video_width
+        scale_h = self.height * 0.6 / video_height
         scale = min(scale_w, scale_h)
         
         new_width = int(video_width * scale)
         new_height = int(video_height * scale)
         
-        # 调整视频帧大小
         resized_frame = cv2.resize(frame, (new_width, new_height))
         
-        # 计算居中位置
         start_x = (self.width - new_width) // 2
         start_y = (self.height - new_height) // 2
         
-        # 将视频帧叠加到画布上
         self.canvas[start_y:start_y + new_height, start_x:start_x + new_width] = resized_frame
         
         return True
     
     def stop_video(self):
-        """
-        停止视频播放
-        """
+        """Stop video playback"""
         if self.video_cap:
             self.video_cap.release()
             self.video_cap = None
         self.is_playing_video = False
         
-        # 同时停止音频播放
         self.stop_audio()
-        
-        print("炸弹视频和音频播放结束")
     
     def update_canvas(self, pattern_result=None, detected_cards=None):
-        """
-        更新画布内容
-        
-        Args:
-            pattern_result: 牌型识别结果
-            detected_cards: 检测到的单张牌
-        """
-        # 检测炸弹牌型并开始视频播放
+        """Update canvas content"""
         if self.detect_bomb_pattern(pattern_result) and not self.is_playing_video:
             self.start_bomb_video()
         
-        # 如果正在播放视频，更新视频帧
         if self.is_playing_video:
-            print(f"正在播放视频，已播放时间: {time.time() - self.video_start_time:.2f}秒")
-            # 清空画布并应用背景亮度
             brightness_value = int(255 * self.background_brightness)
             self.canvas.fill(brightness_value)
             
             video_updated = self.update_video_frame()
-            print(f"视频帧更新结果: {video_updated}")
             if video_updated:
-                return self.canvas  # 视频播放时直接返回，不显示其他内容
-            else:
-                print("视频帧更新失败，停止播放")
+                return self.canvas
         
-        # 清空画布并应用背景亮度（非视频播放时）
         brightness_value = int(255 * self.background_brightness)
         self.canvas.fill(brightness_value)
         
-        # 计算牌的中心位置用于文字显示
         card_positions = []
         if detected_cards:
             for card in detected_cards:
                 if 'bbox' in card:
                     x1, y1, x2, y2 = card['bbox']
-                    # 将检测窗口坐标映射到画布坐标
-                    center_x = int((x1 + x2) / 2 * self.width / 1920)  # 假设检测窗口是1920宽
-                    center_y = int((y1 + y2) / 2 * self.height / 1080)  # 假设检测窗口是1080高
+                    center_x = int((x1 + x2) / 2 * self.width / 1920)
+                    center_y = int((y1 + y2) / 2 * self.height / 1080)
                     card_positions.append((center_x, center_y))
         
-        # 如果有新的牌型结果，开始动画
         if pattern_result and pattern_result.get('best_pattern'):
             best_pattern = pattern_result['best_pattern']
             pattern_text = best_pattern['description']
             
             if not self.is_animating:
                 self.start_pattern_animation(pattern_text, card_positions)
-        # 如果没有牌型但有单张牌，显示单张牌信息
         elif detected_cards and len(detected_cards) == 1 and not self.is_animating:
             card = detected_cards[0]
             card_text = f"{card['name']}"
             self.start_pattern_animation(card_text, card_positions)
-        # 如果有多张牌但没有识别出牌型，显示牌数
         elif detected_cards and len(detected_cards) > 1 and not pattern_result and not self.is_animating:
-            card_text = f"{len(detected_cards)}张牌"
+            card_text = f"{len(detected_cards)} cards"
             self.start_pattern_animation(card_text, card_positions)
         
-        # 更新动画
         if self.is_animating and self.current_pattern:
             current_time = time.time()
             elapsed_time = current_time - self.animation_start_time
@@ -388,7 +266,6 @@ class CanvasRenderer:
                 if scale > 0:
                     self.draw_pattern_text(self.current_pattern, scale, self.current_positions)
             else:
-                # 动画结束
                 self.is_animating = False
                 self.current_pattern = None
                 self.current_positions = []

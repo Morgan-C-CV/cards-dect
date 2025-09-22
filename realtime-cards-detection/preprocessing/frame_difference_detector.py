@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-帧差检测器
-实现当前帧与历史帧的差异检测，用于监测场景变化
+Frame Difference Detector
+Implements difference detection between current and historical frames for scene change monitoring
 """
 
 import cv2
@@ -12,15 +12,7 @@ from typing import Optional, Tuple, List
 import time
 
 class FrameDifferenceDetector:
-    """
-    帧差检测器类
-    
-    功能：
-    - 维护帧历史缓冲区
-    - 计算当前帧与第N帧前的差异
-    - 提供多种差异检测算法
-    - 支持噪声过滤和形态学处理
-    """
+    """Frame difference detector for scene change monitoring"""
     
     def __init__(self, 
                  frame_buffer_size: int = 5,
@@ -28,16 +20,7 @@ class FrameDifferenceDetector:
                  min_contour_area: int = 100,
                  gaussian_blur_kernel: Tuple[int, int] = (5, 5),
                  morphology_kernel_size: int = 3):
-        """
-        初始化帧差检测器
-        
-        Args:
-            frame_buffer_size: 帧缓冲区大小
-            difference_threshold: 差异阈值
-            min_contour_area: 最小轮廓面积
-            gaussian_blur_kernel: 高斯模糊核大小
-            morphology_kernel_size: 形态学操作核大小
-        """
+        """Initialize frame difference detector"""
         self.frame_buffer_size = frame_buffer_size
         self.difference_threshold = difference_threshold
         self.min_contour_area = min_contour_area
@@ -62,19 +45,10 @@ class FrameDifferenceDetector:
         }
     
     def add_frame(self, frame: np.ndarray) -> None:
-        """
-        添加新帧到缓冲区
-        
-        Args:
-            frame: 输入帧 (BGR格式)
-        """
-        # 转换为灰度图
+        """Add new frame to buffer"""
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        
-        # 高斯模糊降噪
         gray_blurred = cv2.GaussianBlur(gray, self.gaussian_blur_kernel, 0)
         
-        # 添加到缓冲区
         self.frame_buffer.append(frame.copy())
         self.gray_buffer.append(gray_blurred)
         
@@ -83,26 +57,15 @@ class FrameDifferenceDetector:
     def get_frame_difference(self, 
                            frame_offset: int = 3,
                            method: str = 'absolute') -> Optional[Tuple[np.ndarray, np.ndarray, dict]]:
-        """
-        获取当前帧与指定偏移帧的差异
-        
-        Args:
-            frame_offset: 帧偏移量（当前帧与第N帧前比较）
-            method: 差异计算方法 ('absolute', 'background_subtraction', 'optical_flow')
-            
-        Returns:
-            tuple: (差异掩码, 差异可视化图像, 统计信息) 或 None
-        """
+        """Get frame difference between current and offset frame"""
         start_time = time.time()
         
-        # 检查缓冲区是否有足够的帧
         if len(self.gray_buffer) <= frame_offset:
             return None
         
         current_frame = self.gray_buffer[-1]
         reference_frame = self.gray_buffer[-(frame_offset + 1)]
         
-        # 根据方法计算差异
         if method == 'absolute':
             diff_mask, diff_visual = self._absolute_difference(current_frame, reference_frame)
         elif method == 'background_subtraction':
@@ -110,7 +73,7 @@ class FrameDifferenceDetector:
         elif method == 'optical_flow':
             diff_mask, diff_visual = self._optical_flow_difference(current_frame, reference_frame)
         else:
-            raise ValueError(f"未知的差异检测方法: {method}")
+            raise ValueError(f"Unknown difference detection method: {method}")
         
         # 计算统计信息
         processing_time = time.time() - start_time
@@ -136,49 +99,33 @@ class FrameDifferenceDetector:
         return diff_mask, diff_visual, stats_info
     
     def _absolute_difference(self, current: np.ndarray, reference: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        绝对差异法
-        """
-        # 计算绝对差异
+        """Absolute difference method"""
         diff = cv2.absdiff(current, reference)
-        
-        # 应用阈值
         _, diff_mask = cv2.threshold(diff, self.difference_threshold, 255, cv2.THRESH_BINARY)
         
-        # 形态学操作去除噪声
         diff_mask = cv2.morphologyEx(diff_mask, cv2.MORPH_OPEN, self.morph_kernel)
         diff_mask = cv2.morphologyEx(diff_mask, cv2.MORPH_CLOSE, self.morph_kernel)
         
-        # 创建可视化图像
         diff_visual = cv2.applyColorMap(diff, cv2.COLORMAP_JET)
         
         return diff_mask, diff_visual
     
     def _background_subtraction(self, current: np.ndarray, reference: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        背景减除法
-        """
-        # 使用参考帧作为背景
+        """Background subtraction method"""
         diff = cv2.absdiff(current, reference)
         
-        # 自适应阈值
         diff_mask = cv2.adaptiveThreshold(
             diff, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 11, 2
         )
         
-        # 形态学操作
         diff_mask = cv2.morphologyEx(diff_mask, cv2.MORPH_OPEN, self.morph_kernel)
         
-        # 创建可视化图像
         diff_visual = cv2.applyColorMap(diff, cv2.COLORMAP_HOT)
         
         return diff_mask, diff_visual
     
     def _optical_flow_difference(self, current: np.ndarray, reference: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        光流法检测运动
-        """
-        # 计算稠密光流
+        """Optical flow motion detection"""
         flow = cv2.calcOpticalFlowPyrLK(
             reference, current, None, None,
             winSize=(15, 15),
@@ -205,18 +152,9 @@ class FrameDifferenceDetector:
         return diff_mask, diff_visual
     
     def get_difference_contours(self, diff_mask: np.ndarray) -> List[np.ndarray]:
-        """
-        获取差异区域的轮廓
-        
-        Args:
-            diff_mask: 差异掩码
-            
-        Returns:
-            轮廓列表
-        """
+        """Get contours of difference regions"""
         contours, _ = cv2.findContours(diff_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         
-        # 过滤小轮廓
         filtered_contours = []
         for contour in contours:
             if cv2.contourArea(contour) >= self.min_contour_area:
@@ -228,25 +166,13 @@ class FrameDifferenceDetector:
                             original_frame: np.ndarray, 
                             diff_mask: np.ndarray,
                             keep_different: bool = True) -> np.ndarray:
-        """
-        应用差异掩码到原始帧
-        
-        Args:
-            original_frame: 原始帧
-            diff_mask: 差异掩码
-            keep_different: True保留不同部分，False保留相同部分
-            
-        Returns:
-            处理后的帧
-        """
+        """Apply difference mask to original frame"""
         result = original_frame.copy()
         
         if keep_different:
-            # 保留不同的部分，相同部分设为黑色
             mask_3d = cv2.cvtColor(diff_mask, cv2.COLOR_GRAY2BGR)
             result = cv2.bitwise_and(result, mask_3d)
         else:
-            # 保留相同的部分，不同部分设为黑色
             mask_inv = cv2.bitwise_not(diff_mask)
             mask_3d = cv2.cvtColor(mask_inv, cv2.COLOR_GRAY2BGR)
             result = cv2.bitwise_and(result, mask_3d)
@@ -254,9 +180,7 @@ class FrameDifferenceDetector:
         return result
     
     def get_statistics(self) -> dict:
-        """
-        获取统计信息
-        """
+        """Get statistics"""
         avg_processing_time = np.mean(self.stats['processing_times']) if self.stats['processing_times'] else 0
         
         return {
@@ -269,9 +193,7 @@ class FrameDifferenceDetector:
         }
     
     def reset(self) -> None:
-        """
-        重置检测器状态
-        """
+        """Reset detector state"""
         self.frame_buffer.clear()
         self.gray_buffer.clear()
         self.stats = {
@@ -281,13 +203,5 @@ class FrameDifferenceDetector:
         }
     
     def is_ready(self, frame_offset: int = 3) -> bool:
-        """
-        检查是否有足够的帧进行差异检测
-        
-        Args:
-            frame_offset: 需要的帧偏移量
-            
-        Returns:
-            是否准备就绪
-        """
+        """Check if enough frames are available for difference detection"""
         return len(self.frame_buffer) > frame_offset
